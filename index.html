@@ -94,6 +94,14 @@
       font-weight: 800;
     }
 
+    .report-table tbody tr.subtotal-row td {
+      background-color: #f1f5f9 !important;
+      border-top: 1px solid #94a3b8;
+      border-bottom: 1.5px solid #334155;
+      font-weight: 800;
+      padding: 9px 10px;
+    }
+
     .oh-cell {
       cursor: pointer;
       transition: background-color 0.15s ease;
@@ -214,6 +222,15 @@
         font-size: 8pt !important;
         border: 0.5px solid #94a3b8 !important;
         background-color: #f1f5f9 !important;
+      }
+
+      .report-table tbody tr.subtotal-row td {
+        background-color: #e2e8f0 !important;
+        border-top: 1px solid #475569 !important;
+        border-bottom: 1.5px solid #0f172a !important;
+        padding: 3px 4px !important;
+        font-size: 7.5pt !important;
+        font-weight: 800 !important;
       }
 
       .print-footer-summary {
@@ -562,6 +579,14 @@
               class="sort-pill-btn px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-700"
             >
               Selisih (Minus ke Plus)
+            </button>
+            <button
+              type="button"
+              data-sort-btn="total_per_rack"
+              onclick="setSortMode('total_per_rack')"
+              class="sort-pill-btn px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-700"
+            >
+              Total per Rack
             </button>
           </div>
 
@@ -1459,7 +1484,7 @@
       list = [...list];
       if (sortMode === "server") {
         list.sort((a, b) => a.serverIdx - b.serverIdx);
-      } else if (sortMode === "rack_asc") {
+      } else if (sortMode === "rack_asc" || sortMode === "total_per_rack") {
         list.sort((a, b) => String(a.rack || "").localeCompare(String(b.rack || "")) || a.serverIdx - b.serverIdx);
       } else if (sortMode === "abs_desc") {
         list.sort((a, b) => Math.abs(b.selisihRupiah) - Math.abs(a.selisihRupiah) || a.serverIdx - b.serverIdx);
@@ -1468,6 +1493,66 @@
       }
 
       return list;
+    }
+
+    function calculateRackOhStats(rackItems) {
+      let hasAnyOh = false;
+      let totalOh = 0;
+      let totalDiffQty = 0;
+      rackItems.forEach((it) => {
+        const key = getOhCacheKey(it.plu);
+        if (state.ohCache.has(key)) {
+          const val = state.ohCache.get(key);
+          if (val !== null && val !== undefined && !Number.isNaN(val)) {
+            hasAnyOh = true;
+            totalOh += val;
+            totalDiffQty += it.stockFisik - val;
+          }
+        }
+      });
+      return { hasAnyOh, totalOh, totalDiffQty };
+    }
+
+    function formatSubtotalQtyHtml(hasAnyOh, totalDiffQty) {
+      if (!hasAnyOh) return `<span class="text-slate-400 font-semibold">-</span>`;
+      if (totalDiffQty < 0) return `<span class="text-rose-600 font-extrabold mono">${totalDiffQty}</span>`;
+      if (totalDiffQty > 0) return `<span class="text-emerald-700 font-extrabold mono">+${totalDiffQty}</span>`;
+      return `<span class="text-slate-600 font-extrabold mono">0</span>`;
+    }
+
+    function renderGrandTotalFooter(items, totalNettRupiah) {
+      const rpCls = `text-right mono text-xs sm:text-sm font-extrabold ${
+        totalNettRupiah < 0 ? "text-rose-600" : totalNettRupiah > 0 ? "text-emerald-700" : "text-slate-900"
+      }`;
+
+      if (state.sortMode === "total_per_rack") {
+        const totalFisik = items.reduce((acc, it) => acc + (Number(it.stockFisik) || 0), 0);
+        const { hasAnyOh, totalOh, totalDiffQty } = calculateRackOhStats(items);
+        setHtml(
+          "tableFoot",
+          `<tr>
+            <td colspan="4" class="text-right uppercase tracking-wide text-slate-800 text-xs sm:text-sm">
+              TOTAL SELISIH RUPIAH
+            </td>
+            <td id="footTotalFisik" class="text-right mono text-xs sm:text-sm font-extrabold text-slate-900">${totalFisik}</td>
+            <td id="footTotalOh" class="text-right mono text-xs sm:text-sm font-extrabold text-slate-900">${hasAnyOh ? totalOh : "-"}</td>
+            <td id="footTotalQty" class="text-center mono text-xs sm:text-sm">${formatSubtotalQtyHtml(hasAnyOh, totalDiffQty)}</td>
+            <td id="footTotalRupiah" class="${rpCls}">${formatRupiahTotal(totalNettRupiah)}</td>
+            <td></td>
+          </tr>`
+        );
+      } else {
+        setHtml(
+          "tableFoot",
+          `<tr>
+            <td colspan="7" class="text-right uppercase tracking-wide text-slate-800 text-xs sm:text-sm">
+              TOTAL SELISIH RUPIAH
+            </td>
+            <td id="footTotalRupiah" class="${rpCls}">${formatRupiahTotal(totalNettRupiah)}</td>
+            <td></td>
+          </tr>`
+        );
+      }
     }
 
     function onFilterOrSortChange(triggerOhFetch) {
@@ -1532,13 +1617,7 @@
       setText("sumTotalItemSelisih", String(totalItemSelisih));
       setText("sumPersentaseSo", `${pct} %`);
 
-      const footCell = $("footTotalRupiah");
-      if (footCell) {
-        footCell.textContent = formatRupiahTotal(totalNettRupiah);
-        footCell.className = `text-right mono text-xs sm:text-sm font-extrabold ${
-          totalNettRupiah < 0 ? "text-rose-600" : totalNettRupiah > 0 ? "text-emerald-700" : "text-slate-900"
-        }`;
-      }
+      renderGrandTotalFooter(items, totalNettRupiah);
 
       if (!items.length) {
         setHtml(
@@ -1548,41 +1627,84 @@
         return;
       }
 
-      const html = items
-        .map((it, idx) => {
-          const { ohHtml, qtyHtml } = renderOhAndQtyCells(it.plu, it.stockFisik);
-          const rpCls =
-            it.selisihRupiah < 0
-              ? "text-rose-600 font-extrabold"
-              : it.selisihRupiah > 0
-                ? "text-emerald-700 font-extrabold"
-                : "text-slate-500 font-semibold";
+      const renderItemRow = (it, rowNum) => {
+        const { ohHtml, qtyHtml } = renderOhAndQtyCells(it.plu, it.stockFisik);
+        const rpCls =
+          it.selisihRupiah < 0
+            ? "text-rose-600 font-extrabold"
+            : it.selisihRupiah > 0
+              ? "text-emerald-700 font-extrabold"
+              : "text-slate-500 font-semibold";
 
-          return `
-            <tr>
-              <td class="text-center font-semibold text-slate-500 mono">${idx + 1}</td>
-              <td class="text-center font-extrabold text-slate-900 mono">${escapeHtml(it.plu)}</td>
-              <td class="name-cell text-left font-semibold text-slate-800">${escapeHtml(it.namaBarang)}</td>
-              <td class="text-center font-bold text-slate-700 mono">${escapeHtml(it.rack)}</td>
-              <td class="text-right font-extrabold text-slate-900 mono">${it.stockFisik}</td>
-              <td
-                data-oh-plu="${escapeHtml(it.plu)}"
-                data-fisik="${it.stockFisik}"
-                onclick="refreshSingleOh('${escapeHtml(it.plu)}')"
-                title="Klik untuk refresh Stock OH PLU ${escapeHtml(it.plu)}"
-                class="oh-cell text-right"
-              >
-                ${ohHtml}
+        return `
+          <tr>
+            <td class="text-center font-semibold text-slate-500 mono">${rowNum}</td>
+            <td class="text-center font-extrabold text-slate-900 mono">${escapeHtml(it.plu)}</td>
+            <td class="name-cell text-left font-semibold text-slate-800">${escapeHtml(it.namaBarang)}</td>
+            <td class="text-center font-bold text-slate-700 mono">${escapeHtml(it.rack)}</td>
+            <td class="text-right font-extrabold text-slate-900 mono">${it.stockFisik}</td>
+            <td
+              data-oh-plu="${escapeHtml(it.plu)}"
+              data-fisik="${it.stockFisik}"
+              onclick="refreshSingleOh('${escapeHtml(it.plu)}')"
+              title="Klik untuk refresh Stock OH PLU ${escapeHtml(it.plu)}"
+              class="oh-cell text-right"
+            >
+              ${ohHtml}
+            </td>
+            <td data-qty-plu="${escapeHtml(it.plu)}" data-fisik="${it.stockFisik}" class="text-center">
+              ${qtyHtml}
+            </td>
+            <td class="text-right mono ${rpCls}">${formatRupiahDecimal(it.selisihRupiah)}</td>
+            <td class="text-center text-slate-600 mono">${escapeHtml(it.subdept)}</td>
+          </tr>
+        `;
+      };
+
+      let html = "";
+      if (state.sortMode === "total_per_rack") {
+        const groups = new Map();
+        items.forEach((it) => {
+          const rKey = it.rack || "-";
+          if (!groups.has(rKey)) groups.set(rKey, []);
+          groups.get(rKey).push(it);
+        });
+
+        let seqNo = 1;
+        groups.forEach((rackItems, rackName) => {
+          let rackFisik = 0;
+          let rackRupiah = 0;
+
+          rackItems.forEach((it) => {
+            rackFisik += Number(it.stockFisik) || 0;
+            rackRupiah += Number(it.selisihRupiah) || 0;
+            html += renderItemRow(it, seqNo++);
+          });
+
+          const { hasAnyOh, totalOh, totalDiffQty } = calculateRackOhStats(rackItems);
+          const rpCls =
+            rackRupiah < 0
+              ? "text-rose-600 font-extrabold"
+              : rackRupiah > 0
+                ? "text-emerald-700 font-extrabold"
+                : "text-slate-800 font-extrabold";
+
+          html += `
+            <tr class="subtotal-row">
+              <td colspan="4" class="text-left text-slate-800 text-xs sm:text-[12.5px]">
+                Sub Total &middot; ${escapeHtml(rackName)} (${rackItems.length} item)
               </td>
-              <td data-qty-plu="${escapeHtml(it.plu)}" data-fisik="${it.stockFisik}" class="text-center">
-                ${qtyHtml}
-              </td>
-              <td class="text-right mono ${rpCls}">${formatRupiahDecimal(it.selisihRupiah)}</td>
-              <td class="text-center text-slate-600 mono">${escapeHtml(it.subdept)}</td>
+              <td class="text-right mono text-slate-900">${rackFisik}</td>
+              <td data-subtotal-oh="${escapeHtml(rackName)}" class="text-right mono text-slate-900">${hasAnyOh ? totalOh : "-"}</td>
+              <td data-subtotal-qty="${escapeHtml(rackName)}" class="text-center">${formatSubtotalQtyHtml(hasAnyOh, totalDiffQty)}</td>
+              <td class="text-right mono ${rpCls}">${formatRupiahTotal(rackRupiah)}</td>
+              <td></td>
             </tr>
           `;
-        })
-        .join("");
+        });
+      } else {
+        html = items.map((it, idx) => renderItemRow(it, idx + 1)).join("");
+      }
 
       setHtml("tableBody", html);
     }
@@ -1603,10 +1725,36 @@
         const { qtyHtml } = renderOhAndQtyCells(plu, fisik);
         cell.innerHTML = qtyHtml;
       });
+
+      if (state.sortMode === "total_per_rack") {
+        const visibleItems = getFilteredSortedItems();
+        const affectedRacks = new Set(
+          visibleItems.filter((it) => it.plu === plu).map((it) => it.rack || "-")
+        );
+
+        affectedRacks.forEach((rackName) => {
+          const rackItems = visibleItems.filter((it) => (it.rack || "-") === rackName);
+          const { hasAnyOh, totalOh, totalDiffQty } = calculateRackOhStats(rackItems);
+          const escapedRack = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(rackName) : rackName;
+
+          const subOhCell = document.querySelector(`td[data-subtotal-oh="${escapedRack}"]`);
+          if (subOhCell) subOhCell.textContent = hasAnyOh ? String(totalOh) : "-";
+
+          const subQtyCell = document.querySelector(`td[data-subtotal-qty="${escapedRack}"]`);
+          if (subQtyCell) subQtyCell.innerHTML = formatSubtotalQtyHtml(hasAnyOh, totalDiffQty);
+        });
+
+        const grandStats = calculateRackOhStats(visibleItems);
+        const footOh = $("footTotalOh");
+        if (footOh) footOh.textContent = grandStats.hasAnyOh ? String(grandStats.totalOh) : "-";
+
+        const footQty = $("footTotalQty");
+        if (footQty) footQty.innerHTML = formatSubtotalQtyHtml(grandStats.hasAnyOh, grandStats.totalDiffQty);
+      }
     }
 
     // =========================================================================
-    // REALTIME STOCK OH ENGINE (ALWAYS PRIORITIZES TODAY WIB FIRST)
+    // REALTIME STOCK OH ENGINE (WIB TODAY FIRST + ANTI-CACHE + ORPHAN <tr>)
     // =========================================================================
     function cancelActiveOhFetch() {
       state.ohRunId++;
@@ -1631,23 +1779,29 @@
       const today = getWibTodayObj();
       const todayDmy = dateObjToDmy(today, 0);
       const yestDmy = dateObjToDmy(today, -1);
-      const soDmy = dateObjToDmy(state.selectedDate, 0);
-      return [
+      const soDmy = state.selectedDate ? dateObjToDmy(state.selectedDate, 0) : todayDmy;
+
+      const list = [
         { id: "today", p1: todayDmy, p2: todayDmy },
         { id: "yest_to_today", p1: yestDmy, p2: todayDmy },
-        { id: "so_to_today", p1: soDmy, p2: todayDmy },
       ];
+      if (soDmy !== todayDmy && soDmy !== yestDmy) {
+        list.push({ id: "so_to_today", p1: soDmy, p2: todayDmy });
+      }
+      return list;
     }
 
     function parseOhFromMutationResponse(rawText) {
-      const trimmed = (rawText || "").trim();
+      const trimmed = String(rawText || "").trim();
       if (!trimmed) return null;
 
-      // 1. JSON
+      // 1. JSON Format
       if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
         try {
           const json = JSON.parse(trimmed);
-          const arr = Array.isArray(json) ? json : (Array.isArray(json.data) ? json.data : [json.data || json]);
+          const arr = Array.isArray(json)
+            ? json
+            : (Array.isArray(json.data) ? json.data : [json.data || json]);
           for (let i = arr.length - 1; i >= 0; i--) {
             const obj = arr[i];
             if (!obj || typeof obj !== "object") continue;
@@ -1658,7 +1812,7 @@
         } catch (_) {}
       }
 
-      // 2. HTML Table (handles orphan <tr> automatically via parseHtmlSafe)
+      // 2. HTML Table (supports orphan <tr> via parseHtmlSafe)
       if (/<(?:html|body|table|tr|div|span|td)/i.test(trimmed)) {
         try {
           const doc = parseHtmlSafe(trimmed);
@@ -1672,7 +1826,6 @@
 
           const tables = Array.from(doc.querySelectorAll("table"));
           let lastMapped = null;
-          let lastConservativeFallback = null;
 
           for (const table of tables) {
             const rows = Array.from(table.querySelectorAll("tr"));
@@ -1687,9 +1840,12 @@
               const joined = nonEmpty.join(" ").trim();
               if (/^(halaman|page|cetak|dicetak|pt\.?\s*sumber)/i.test(joined)) continue;
 
-              const headerRegex = /(saldo\s*akhir|stok\s*akhir|stock\s*akhir|qty\s*akhir|posisi\s*akhir|on\s*hand|\boh\b|\bakhir\b|\bsaldo\b)/i;
-              const hdrRaw = expanded.findIndex((h) => headerRegex.test(h));
-              const hdrNE = nonEmpty.findIndex((h) => headerRegex.test(h));
+              const hdrRaw = expanded.findIndex((h) =>
+                /(saldo\s*akhir|stok\s*akhir|stock\s*akhir|qty\s*akhir|posisi\s*akhir|on\s*hand|\boh\b|\bakhir\b|\bsaldo\b)/i.test(h)
+              );
+              const hdrNE = nonEmpty.findIndex((h) =>
+                /(saldo\s*akhir|stok\s*akhir|stock\s*akhir|qty\s*akhir|posisi\s*akhir|on\s*hand|\boh\b|\bakhir\b|\bsaldo\b)/i.test(h)
+              );
 
               if (hdrRaw !== -1 && nonEmpty.length >= 2 && nonEmpty.every((c) => parseFlexibleNumber(c) === null)) {
                 rawColIdx = hdrRaw;
@@ -1697,39 +1853,22 @@
                 continue;
               }
 
-              // Priority 1: Exact mapped header column
               if (rawColIdx !== -1) {
                 let cand = rawColIdx < expanded.length ? parseFlexibleNumber(expanded[rawColIdx]) : null;
                 if (cand === null && neColIdx !== -1 && neColIdx < nonEmpty.length) {
                   cand = parseFlexibleNumber(nonEmpty[neColIdx]);
                 }
-                if (cand !== null) {
-                  lastMapped = Math.round(cand);
-                  continue;
-                }
-              }
-
-              // Priority 2: Conservative fallback only when row has a date & small non-currency integer qty
-              const hasDate = /\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b|\b\d{1,2}[-\s](?:jan|feb|mar|apr|mei|may|jun|jul|agu|aug|sep|okt|oct|nov|des|dec)/i.test(joined);
-              if (hasDate) {
-                const safeNums = nonEmpty
-                  .filter((c) => !/^rp\.?/i.test(c.trim()))
-                  .map((c) => parseFlexibleNumber(c))
-                  .filter((n) => n !== null && Math.abs(n % 1) < 0.0001 && Math.abs(n) < 100000);
-                if (safeNums.length >= 1) {
-                  lastConservativeFallback = Math.round(safeNums[safeNums.length - 1]);
-                }
+                if (cand !== null) lastMapped = Math.round(cand);
               }
             }
           }
 
           if (lastMapped !== null) return lastMapped;
-          if (lastConservativeFallback !== null) return lastConservativeFallback;
         } catch (_) {}
       }
 
       // 3. Plain Text Fallback
-      const mPlain = trimmed.match(/(?:saldo\s*akhir|stok\s*akhir|stock\s*akhir|qty\s*akhir|on\s*hand|\boh\b|akhir)\s*[:=\s]+(-?\d[\d.,]*)/i);
+      const mPlain = trimmed.match(/(?:saldo\s*akhir|stok\s*akhir|stock\s*akhir|qty\s*akhir|on\s*hand|\boh\b)\s*[:=\s]+(-?\d[\d.,]*)/i);
       if (mPlain) {
         const num = parseFlexibleNumber(mPlain[1]);
         if (num !== null) return Math.round(num);
@@ -1746,7 +1885,6 @@
       return parseOhFromMutationResponse(rawText);
     }
 
-    // Always try TODAY (WIB) first for every single PLU — never permanently lock to an old date!
     async function fetchOhSmart(storeId, plu, signal) {
       const strategies = getOhDateStrategies();
       for (const strat of strategies) {
@@ -1781,7 +1919,6 @@
       if (!state.storeId) return;
 
       cancelActiveOhFetch();
-
       if (forceRefresh) {
         state.ohCache.clear();
       }
@@ -1794,7 +1931,7 @@
       });
 
       if (!toFetch.length) {
-        if (forceRefresh) showToast("Semua Stock OH sudah diperbarui.");
+        if (forceRefresh) showToast("Semua Stock OH sudah terbaru.");
         return;
       }
 
@@ -1844,7 +1981,7 @@
       }
 
       if (runId === state.ohRunId) {
-        setText("ohProgressLabel", "Penarikan Stock OH realtime selesai!");
+        setText("ohProgressLabel", "Penarikan Stock OH selesai!");
         setDisabled("refreshOhBtn", false);
         toggleClass("cancelOhBtn", "hidden", true);
         setTimeout(() => {
@@ -1870,49 +2007,103 @@
 
       try {
         let totalRupiah = 0;
-        const rows = items.map((it, idx) => {
-          totalRupiah += it.selisihRupiah;
-          const key = getOhCacheKey(it.plu);
-          const hasOh = state.ohCache.has(key) && state.ohCache.get(key) !== null;
-          const ohVal = hasOh ? state.ohCache.get(key) : "";
-          const diffQty = hasOh ? it.stockFisik - ohVal : "";
+        const rows = [];
 
-          return {
-            NO: idx + 1,
-            PLU: it.plu,
-            "NAMA BARANG": it.namaBarang,
-            RACK: it.rack,
-            "STOCK FISIK": it.stockFisik,
-            "STOCK OH": ohVal,
-            "SELISIH QTY": diffQty,
-            "SELISIH RUPIAH": it.selisihRupiah,
-            SUBDEPT: it.subdept,
-          };
-        });
+        if (state.sortMode === "total_per_rack") {
+          const groups = new Map();
+          items.forEach((it) => {
+            const rKey = it.rack || "-";
+            if (!groups.has(rKey)) groups.set(rKey, []);
+            groups.get(rKey).push(it);
+          });
 
-        rows.push({
-          NO: "",
-          PLU: "",
-          "NAMA BARANG": "TOTAL NETT SELISIH RUPIAH",
-          RACK: "",
-          "STOCK FISIK": "",
-          "STOCK OH": "",
-          "SELISIH QTY": "",
-          "SELISIH RUPIAH": totalRupiah,
-          SUBDEPT: "",
-        });
+          let seqNo = 1;
+          groups.forEach((rackItems, rackName) => {
+            let rackFisik = 0;
+            let rackRupiah = 0;
 
-        rows.push({
-          NO: "",
-          PLU: "",
-          "NAMA BARANG": "TOTAL NETT SELISIH RUPIAH",
-          "STOCK FISIK": "",
-          "STOCK OH": "",
-          "SELISIH QTY": "",
-          "SELISIH RUPIAH": totalRupiah,
-          SUBDEPT: "",
-          RACK: "",
-        });
+            rackItems.forEach((it) => {
+              rackFisik += Number(it.stockFisik) || 0;
+              rackRupiah += Number(it.selisihRupiah) || 0;
+              totalRupiah += it.selisihRupiah;
+              const key = getOhCacheKey(it.plu);
+              const hasOh = state.ohCache.has(key) && state.ohCache.get(key) !== null;
+              const ohVal = hasOh ? state.ohCache.get(key) : "";
+              const diffQty = hasOh ? it.stockFisik - ohVal : "";
+
+              rows.push({
+                NO: seqNo++,
+                PLU: it.plu,
+                "NAMA BARANG": it.namaBarang,
+                RACK: it.rack,
+                "STOCK FISIK": it.stockFisik,
+                "STOCK OH": ohVal,
+                "SELISIH QTY": diffQty,
+                "SELISIH RUPIAH": it.selisihRupiah,
+                SUBDEPT: it.subdept,
+              });
+            });
+
+            const { hasAnyOh, totalOh, totalDiffQty } = calculateRackOhStats(rackItems);
+            rows.push({
+              NO: "",
+              PLU: "",
+              "NAMA BARANG": `Sub Total · ${rackName} (${rackItems.length} item)`,
+              RACK: rackName,
+              "STOCK FISIK": rackFisik,
+              "STOCK OH": hasAnyOh ? totalOh : "",
+              "SELISIH QTY": hasAnyOh ? totalDiffQty : "",
+              "SELISIH RUPIAH": rackRupiah,
+              SUBDEPT: "",
+            });
+          });
+
+          const totalFisik = items.reduce((acc, it) => acc + (Number(it.stockFisik) || 0), 0);
+          const grandOh = calculateRackOhStats(items);
+          rows.push({
+            NO: "",
+            PLU: "",
+            "NAMA BARANG": "TOTAL NETT SELISIH RUPIAH",
+            RACK: "",
+            "STOCK FISIK": totalFisik,
+            "STOCK OH": grandOh.hasAnyOh ? grandOh.totalOh : "",
+            "SELISIH QTY": grandOh.hasAnyOh ? grandOh.totalDiffQty : "",
+            "SELISIH RUPIAH": totalRupiah,
+            SUBDEPT: "",
+          });
+        } else {
+          items.forEach((it, idx) => {
+            totalRupiah += it.selisihRupiah;
+            const key = getOhCacheKey(it.plu);
+            const hasOh = state.ohCache.has(key) && state.ohCache.get(key) !== null;
+            const ohVal = hasOh ? state.ohCache.get(key) : "";
+            const diffQty = hasOh ? it.stockFisik - ohVal : "";
+
+            rows.push({
+              NO: idx + 1,
+              PLU: it.plu,
+              "NAMA BARANG": it.namaBarang,
+              RACK: it.rack,
+              "STOCK FISIK": it.stockFisik,
+              "STOCK OH": ohVal,
+              "SELISIH QTY": diffQty,
+              "SELISIH RUPIAH": it.selisihRupiah,
+              SUBDEPT: it.subdept,
+            });
+          });
+
+          rows.push({
+            NO: "",
+            PLU: "",
+            "NAMA BARANG": "TOTAL NETT SELISIH RUPIAH",
+            RACK: "",
+            "STOCK FISIK": "",
+            "STOCK OH": "",
+            "SELISIH QTY": "",
+            "SELISIH RUPIAH": totalRupiah,
+            SUBDEPT: "",
+          });
+        }
 
         const ws = XLSX.utils.json_to_sheet(rows);
         const wb = XLSX.utils.book_new();
